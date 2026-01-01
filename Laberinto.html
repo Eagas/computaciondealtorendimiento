@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Maze Runner - 10 Levels, 50 Seconds Each</title>
+<style>
+  body {
+    margin: 0;
+    background: #000;
+    color: #eee;
+    font-family: 'Courier New', monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 20px;
+    box-sizing: border-box;
+  }
+  #gameContainer {
+    border: 5px solid #fff;
+    border-radius: 4px;
+    box-shadow: 0 0 30px rgba(255, 255, 255, 0.15);
+    overflow: hidden;
+  }
+  #gameCanvas {
+    background: #222;
+    display: block;
+  }
+  #ui {
+    text-align: center;
+    margin-top: 15px;
+    color: #ccc;
+    font-size: 18px;
+    max-width: 1100px;
+  }
+  #startScreen, #gameOverScreen, #levelCompleteScreen {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: #000;
+    color: #0f0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    z-index: 100;
+    text-align: center;
+    font-family: 'Courier New', monospace;
+  }
+  #startScreen h1, #gameOverScreen h2, #levelCompleteScreen h2 {
+    color: #ff0;
+    text-shadow: 0 0 10px #ff0;
+  }
+  button {
+    font-size: 24px;
+    background: #f00;
+    color: #fff;
+    border: none;
+    padding: 12px 30px;
+    margin-top: 20px;
+    cursor: pointer;
+    border-radius: 4px;
+    box-shadow: 0 0 10px rgba(0,0,0,0.5);
+  }
+  button:hover {
+    background: #f33;
+    transform: scale(1.05);
+    transition: 0.2s;
+  }
+  #highScores {
+    margin-top: 15px;
+    font-size: 16px;
+    color: #0f0;
+  }
+  #message {
+    margin-top: 10px;
+    color: #ff0;
+    font-weight: bold;
+  }
+</style>
+</head>
+<body>
+
+<div id="startScreen">
+  <h1>MAZE RUNNER</h1>
+  <p>10 Random Levels - 50 Seconds Each</p>
+  <p>WASD or ARROWS → Move</p>
+  <button id="startButton">▶ START (Race Against Time)</button>
+</div>
+
+<div id="levelCompleteScreen" style="display: none;">
+  <h2>LEVEL COMPLETE!</h2>
+  <p id="levelTime"></p>
+  <p>Next level loading...</p>
+</div>
+
+<div id="gameContainer">
+  <canvas id="gameCanvas" width="1100" height="600"></canvas>
+</div>
+
+<div id="ui">
+  <div id="timeInfo">Time: 50.0 sec</div>
+  <div id="levelInfo">Level: 1/10</div>
+  <div id="message"></div>
+</div>
+
+<div id="gameOverScreen" style="display: none;">
+  <h2>💀 TIME'S UP!</h2>
+  <p id="deathMessage">You didn't escape in time!</p>
+  <div id="finalStats"></div>
+  <button onclick="location.reload()">🔄 TRY AGAIN</button>
+  <div id="highScores"></div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const startScreen = document.getElementById('startScreen');
+  const gameOverScreen = document.getElementById('gameOverScreen');
+  const levelCompleteScreen = document.getElementById('levelCompleteScreen');
+  const startButton = document.getElementById('startButton');
+
+  const WIDTH = canvas.width;
+  const HEIGHT = canvas.height;
+
+  const keys = {};
+  window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; });
+  window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+  let gameActive = false;
+  let player = {
+    x: 50,
+    y: 50,
+    size: 20,
+    speed: 2.5,
+    color: '#0f0'
+  };
+
+  let currentLevel = 1;
+  let maxLevels = 10;
+  let levelStartTime = 0;
+  let timeLimit = 50000; // 50 seconds in milliseconds
+  let lastTimestamp = 0;
+
+  const messageEl = document.getElementById('message');
+  const timeInfo = document.getElementById('timeInfo');
+  const levelInfo = document.getElementById('levelInfo');
+  const deathMessage = document.getElementById('deathMessage');
+  const finalStats = document.getElementById('finalStats');
+  const levelTimeEl = document.getElementById('levelTime');
+
+  let maze = [];
+  let cellSize = 40;
+  let cols, rows;
+  let exitX, exitY;
+
+  // --- Pantalla de inicio ---
+  startButton.addEventListener('click', () => {
+    startScreen.style.display = 'none';
+    startLevel(1);
+  });
+
+  function startLevel(level) {
+    currentLevel = level;
+    levelInfo.textContent = `Level: ${currentLevel}/${maxLevels}`;
+    
+    // Generate maze
+    generateMaze();
+    
+    // Reset player position
+    player.x = cellSize + player.size/2;
+    player.y = cellSize + player.size/2;
+    
+    // Set exit position (bottom right)
+    exitX = (cols - 2) * cellSize + cellSize/2;
+    exitY = (rows - 2) * cellSize + cellSize/2;
+    
+    // Start timer
+    levelStartTime = Date.now();
+    gameActive = true;
+    
+    // Show countdown
+    if (level === 1) {
+      showMessage("3...", 1000);
+      setTimeout(() => showMessage("2...", 1000), 1000);
+      setTimeout(() => showMessage("1...", 1000), 2000);
+      setTimeout(() => {
+        showMessage("GO!", 1000);
+        requestAnimationFrame(gameLoop);
+      }, 3000);
+    } else {
+      requestAnimationFrame(gameLoop);
+    }
+  }
+
+  // --- Funciones UI ---
+  let msgTimeoutId = null;
+  function showMessage(text, duration = 3000) {
+    messageEl.textContent = text;
+    if (msgTimeoutId) clearTimeout(msgTimeoutId);
+    msgTimeoutId = setTimeout(() => {
+      messageEl.textContent = '';
+      msgTimeoutId = null;
+    }, duration);
+  }
+
+  function gameOver() {
+    if (!gameActive) return;
+    gameActive = false;
+    
+    const elapsedTime = Date.now() - levelStartTime;
+    const remainingTime = Math.max(0, (timeLimit - elapsedTime) / 1000).toFixed(1);
+    
+    deathMessage.textContent = `Time's up! You had ${remainingTime}s left on Level ${currentLevel}.`;
+    finalStats.innerHTML = `⏱️ Level: ${currentLevel} | 🕒 Time Used: ${(elapsedTime/1000).toFixed(1)}s`;
+    
+    setTimeout(() => {
+      gameOverScreen.style.display = 'flex';
+    }, 500);
+  }
+
+  function levelComplete() {
+    if (!gameActive) return;
+    gameActive = false;
+    
+    const levelTime = ((Date.now() - levelStartTime) / 1000).toFixed(1);
+    levelTimeEl.textContent = `Time used: ${levelTime}s`;
+    levelCompleteScreen.style.display = 'flex';
+    
+    if (currentLevel >= maxLevels) {
+      setTimeout(() => {
+        victory();
+      }, 2000);
+    } else {
+      setTimeout(() => {
+        levelCompleteScreen.style.display = 'none';
+        startLevel(currentLevel + 1);
+      }, 2000);
+    }
+  }
+
+  function victory() {
+    deathMessage.textContent = "🏆 CONGRATULATIONS! You completed all 10 levels!";
+    const totalTime = ((Date.now() - levelStartTime) / 1000).toFixed(1);
+    finalStats.innerHTML = `🎉 ALL LEVELS COMPLETED! | 🕒 Final Level Time: ${totalTime}s`;
+    gameOverScreen.style.display = 'flex';
+    document.querySelector('#gameOverScreen button').textContent = "🔄 PLAY AGAIN";
+  }
+
+  // --- Maze Generation ---
+  function generateMaze() {
+    // Calculate grid size based on canvas
+    cols = Math.floor(WIDTH / cellSize);
+    rows = Math.floor(HEIGHT / cellSize);
+    
+    // Initialize maze with walls
+    maze = [];
+    for (let i = 0; i < rows; i++) {
+      maze[i] = [];
+      for (let j = 0; j < cols; j++) {
+        // Create border walls
+        if (i === 0 || j === 0 || i === rows-1 || j === cols-1) {
+          maze[i][j] = 1; // wall
+        } else {
+          maze[i][j] = 1; // start with all walls
+        }
+      }
+    }
+    
+    // Generate random maze using recursive backtracking
+    const startRow = 1;
+    const startCol = 1;
+    const stack = [];
+    const visited = new Set();
+    
+    function getNeighbors(row, col) {
+      const neighbors = [];
+      const directions = [
+        [-2, 0], // up
+        [2, 0],  // down
+        [0, -2], // left
+        [0, 2]   // right
+      ];
+      
+      for (const [dr, dc] of directions) {
+        const newRow = row + dr;
+        const newCol = col + dc;
+        if (newRow > 0 && newRow < rows-1 && newCol > 0 && newCol < cols-1) {
+          if (!visited.has(`${newRow},${newCol}`)) {
+            neighbors.push([newRow, newCol, dr, dc]);
+          }
+        }
+      }
+      return neighbors;
+    }
+    
+    stack.push([startRow, startCol]);
+    visited.add(`${startRow},${startCol}`);
+    maze[startRow][startCol] = 0; // path
+    
+    while (stack.length > 0) {
+      const [row, col] = stack[stack.length - 1];
+      const neighbors = getNeighbors(row, col);
+      
+      if (neighbors.length > 0) {
+        const [newRow, newCol, dr, dc] = neighbors[Math.floor(Math.random() * neighbors.length)];
+        
+        // Carve path
+        maze[row + dr/2][col + dc/2] = 0; // remove wall between
+        maze[newRow][newCol] = 0; // make new cell a path
+        
+        visited.add(`${newRow},${newCol}`);
+        stack.push([newRow, newCol]);
+      } else {
+        stack.pop();
+      }
+    }
+    
+    // Ensure start and exit are clear
+    maze[1][1] = 0;
+    maze[rows-2][cols-2] = 0;
+  }
+
+  // --- Update ---
+  function updatePlayer() {
+    if (!gameActive) return;
+
+    let newX = player.x;
+    let newY = player.y;
+    
+    if (keys['arrowup'] || keys['w']) newY -= player.speed;
+    if (keys['arrowdown'] || keys['s']) newY += player.speed;
+    if (keys['arrowleft'] || keys['a']) newX -= player.speed;
+    if (keys['arrowright'] || keys['d']) newX += player.speed;
+
+    // Check collision with walls
+    if (!isCollidingWithWall(newX, player.y)) {
+      player.x = newX;
+    }
+    if (!isCollidingWithWall(player.x, newY)) {
+      player.y = newY;
+    }
+
+    // Keep player in bounds
+    player.x = Math.max(player.size / 2, Math.min(WIDTH - player.size / 2, player.x));
+    player.y = Math.max(player.size / 2, Math.min(HEIGHT - player.size / 2, player.y));
+
+    // Check if player reached exit
+    if (Math.abs(player.x - exitX) < cellSize/2 && Math.abs(player.y - exitY) < cellSize/2) {
+      levelComplete();
+    }
+  }
+
+  function isCollidingWithWall(x, y) {
+    // Convert player position to grid coordinates
+    const col = Math.floor(x / cellSize);
+    const row = Math.floor(y / cellSize);
+    
+    // Check the 4 corners of the player
+    const corners = [
+      {x: x - player.size/2, y: y - player.size/2},
+      {x: x + player.size/2, y: y - player.size/2},
+      {x: x - player.size/2, y: y + player.size/2},
+      {x: x + player.size/2, y: y + player.size/2}
+    ];
+    
+    for (const corner of corners) {
+      const cornerCol = Math.floor(corner.x / cellSize);
+      const cornerRow = Math.floor(corner.y / cellSize);
+      
+      if (cornerRow < 0 || cornerRow >= rows || cornerCol < 0 || cornerCol >= cols) {
+        return true;
+      }
+      
+      if (maze[cornerRow][cornerCol] === 1) {
+        return true;
+      }
+    }
+    
+    return false;
+  }
+
+  function updateTimer() {
+    if (!gameActive) return;
+    
+    const elapsedTime = Date.now() - levelStartTime;
+    const remainingTime = Math.max(0, (timeLimit - elapsedTime) / 1000).toFixed(1);
+    
+    timeInfo.textContent = `Time: ${remainingTime} sec`;
+    
+    // Check if time is up
+    if (elapsedTime >= timeLimit) {
+      gameOver();
+    }
+  }
+
+  // --- Draw ---
+  function draw() {
+    ctx.clearRect(0, 0, WIDTH, HEIGHT);
+    ctx.fillStyle = '#111';
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    
+    // Draw maze
+    for (let i = 0; i < rows; i++) {
+      for (let j = 0; j < cols; j++) {
+        if (maze[i][j] === 1) {
+          ctx.fillStyle = '#555';
+          ctx.fillRect(j * cellSize, i * cellSize, cellSize, cellSize);
+        }
+      }
+    }
+    
+    // Draw exit
+    ctx.fillStyle = '#0f0';
+    ctx.beginPath();
+    ctx.arc(exitX, exitY, cellSize/3, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Draw player
+    ctx.fillStyle = player.color;
+    ctx.fillRect(player.x - player.size/2, player.y - player.size/2, player.size, player.size);
+  }
+
+  function gameLoop(timestamp = 0) {
+    if (!gameActive) return;
+
+    if (!lastTimestamp) lastTimestamp = timestamp;
+    let deltaTime = timestamp - lastTimestamp;
+    lastTimestamp = timestamp;
+
+    updatePlayer();
+    updateTimer();
+    draw();
+    
+    requestAnimationFrame(gameLoop);
+  }
+})();
+</script>
+</body>
+</html>
